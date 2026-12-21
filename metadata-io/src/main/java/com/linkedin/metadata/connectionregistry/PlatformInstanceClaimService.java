@@ -226,7 +226,15 @@ public class PlatformInstanceClaimService {
           .leftClaims()
           .forEach(
               (urn, platform) ->
-                  release(caller, authorizer, urn, pipeline, Set.of(platform), releases, released));
+                  release(
+                      caller,
+                      authorizer,
+                      urn,
+                      pipeline,
+                      Set.of(platform),
+                      releases,
+                      released,
+                      false));
       releaseUnpresented(caller, authorizer, pipeline, unique.keySet(), scope, releases);
     }
     count(outcomes, releases);
@@ -441,13 +449,15 @@ public class PlatformInstanceClaimService {
    *
    * @param connections the claims to take it off; null takes it off every claim that lists it, as
    *     the registry cache last saw them
+   * @param dryRun plan each release and report it without writing anything
    */
   @Nonnull
   public RunResult releasePipeline(
       @Nonnull OperationContext caller,
       @Nonnull ClaimAuthorizer authorizer,
       @Nonnull String pipeline,
-      @Nullable List<Urn> connections) {
+      @Nullable List<Urn> connections,
+      boolean dryRun) {
     Releases releases = new Releases();
     List<Urn> targets =
         connections != null
@@ -460,10 +470,14 @@ public class PlatformInstanceClaimService {
     Prefetched reads = prefetch(distinct);
     for (Urn urn : distinct) {
       if (!authorizer.mayUpdate(caller, urn, true)) {
-        releases.unauthorized().add(new ClaimRelease(urn.toString(), null, null));
+        // As in a run's release: a claim the caller may not read is left out, so naming a
+        // pipeline does not tell the caller which claims list it.
+        if (authorizer.mayRead(caller, urn)) {
+          releases.unauthorized().add(new ClaimRelease(urn.toString(), null, null));
+        }
         continue;
       }
-      release(caller, authorizer, urn, pipeline, null, releases, reads);
+      release(caller, authorizer, urn, pipeline, null, releases, reads, dryRun);
     }
     return new RunResult(
         List.of(),
@@ -512,7 +526,7 @@ public class PlatformInstanceClaimService {
         }
         continue;
       }
-      release(caller, authorizer, urn, pipeline, platforms, releases, reads);
+      release(caller, authorizer, urn, pipeline, platforms, releases, reads, false);
     }
   }
 
@@ -523,15 +537,15 @@ public class PlatformInstanceClaimService {
       @Nonnull String pipeline,
       @Nullable Set<Urn> platforms,
       @Nonnull Releases releases,
-      @Nonnull Prefetched reads) {
+      @Nonnull Prefetched reads,
+      boolean dryRun) {
     try {
+      Predicate<DataPlatformConnectionInfo> mayWrite =
+          existing -> mayActFor(caller, authorizer, existing, pipeline);
+      Function<DataPlatformConnectionInfo, ClaimPlan> decide =
+          existing -> ClaimPlanner.planRelease(existing, pipeline, platforms);
       Written written =
-          write(
-              caller,
-              reads,
-              urn,
-              existing -> mayActFor(caller, authorizer, existing, pipeline),
-              existing -> ClaimPlanner.planRelease(existing, pipeline, platforms));
+          dryRun ? plan(reads, urn, mayWrite, decide) : write(caller, reads, urn, mayWrite, decide);
       if (!written.written()) {
         return;
       }
@@ -550,6 +564,22 @@ public class PlatformInstanceClaimService {
       log.warn("Failed to release {} from {}", pipeline, urn, e);
       releases.failed().add(new ClaimRelease(urn.toString(), null, NOT_RELEASED));
     }
+  }
+
+  /** What {@link #write} would do with the claim as it reads now, without writing it. */
+  @Nonnull
+  private static Written plan(
+      @Nonnull Prefetched reads,
+      @Nonnull Urn urn,
+      @Nonnull Predicate<DataPlatformConnectionInfo> mayWrite,
+      @Nonnull Function<DataPlatformConnectionInfo, ClaimPlan> decide)
+      throws Exception {
+    DataPlatformConnectionInfo existing = claimOf(reads.take(urn));
+    if (!mayWrite.test(existing)) {
+      throw new NotAllowed();
+    }
+    ClaimPlan plan = decide.apply(existing);
+    return new Written(plan, plan.write() != null);
   }
 
   /**
