@@ -1,8 +1,10 @@
 package io.datahubproject.openapi.openlineage.config;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
 
 import com.linkedin.common.FabricType;
 import io.datahubproject.openapi.openlineage.mapping.RunEventMapper;
@@ -32,6 +34,7 @@ public class OpenLineageServletConfigTest extends AbstractTestNGSpringContextTes
       assertNotNull(mappingConfig);
       assertNotNull(mappingConfig.getDatahubConfig());
       assertEquals(mappingConfig.getDatahubConfig().getFabricType(), FabricType.DEV);
+      assertTrue(mappingConfig.getDatahubConfig().isEnvExplicit());
     }
   }
 
@@ -51,6 +54,8 @@ public class OpenLineageServletConfigTest extends AbstractTestNGSpringContextTes
       assertNotNull(mappingConfig.getDatahubConfig());
       // Should default to PROD when invalid value is provided
       assertEquals(mappingConfig.getDatahubConfig().getFabricType(), FabricType.PROD);
+      // The PROD fallback is a default, not the operator's choice, so a claim's env may win.
+      assertFalse(mappingConfig.getDatahubConfig().isEnvExplicit());
     }
   }
 
