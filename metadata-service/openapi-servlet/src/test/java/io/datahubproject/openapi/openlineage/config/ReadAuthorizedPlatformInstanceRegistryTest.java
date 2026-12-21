@@ -1,9 +1,17 @@
 package io.datahubproject.openapi.openlineage.config;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertSame;
 
+import com.linkedin.common.urn.Urn;
+import com.linkedin.common.urn.UrnUtils;
+import com.linkedin.metadata.connectionregistry.ConnectionClaim;
+import com.linkedin.metadata.connectionregistry.ConnectionKeys;
+import com.linkedin.metadata.connectionregistry.PlatformInstanceRegistryCache;
 import io.datahubproject.openlineage.registry.PlatformInstanceRegistry;
 import java.util.List;
 import org.testng.annotations.Test;
@@ -80,5 +88,31 @@ public class ReadAuthorizedPlatformInstanceRegistryTest {
     assertNull(onlyTheAddress.get("postgres", "abc"));
     assertNull(onlyTheAddress.conflict("postgres", "abc"));
     assertEquals(both.get("postgres", "abc").instance(), "pg_core");
+  }
+
+  @Test
+  public void testAnAliasResolvesOnlyForASenderWhoCanReadItsTarget() {
+    String aliasId = ConnectionKeys.connectionKey("postgres://pg-lb.internal:5432", null).id();
+    String targetId = ConnectionKeys.connectionKey("postgres://pg.internal:5432", null).id();
+    Urn target = UrnUtils.getUrn("urn:li:dataPlatformConnection:" + targetId);
+    PlatformInstanceRegistryCache cache = mock(PlatformInstanceRegistryCache.class);
+    when(cache.getClaims())
+        .thenReturn(
+            List.of(
+                ConnectionClaim.builder()
+                    .urn(UrnUtils.getUrn("urn:li:dataPlatformConnection:" + aliasId))
+                    .platform("postgres")
+                    .instance("pg_core")
+                    .env("PROD")
+                    .claimedBy(List.of())
+                    .aliasOf(target)
+                    .build()));
+    PlatformInstanceRegistry registry = new CachedPlatformInstanceRegistry(cache);
+
+    assertNotNull(
+        new ReadAuthorizedPlatformInstanceRegistry(registry, urn -> true).get("postgres", aliasId));
+    assertNull(
+        new ReadAuthorizedPlatformInstanceRegistry(registry, urn -> !urn.equals(target))
+            .get("postgres", aliasId));
   }
 }
