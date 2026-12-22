@@ -185,6 +185,11 @@ def _echo_claim(claim: PlatformInstanceListedClaim) -> None:
             f"  disputed      recipes disagree; the claim keeps resolving to {instance}",
             fg="yellow",
         )
+    elif claim["resolution"] == "WITHDRAWN" and claim.get("aliasOf"):
+        click.secho(
+            "  not resolved  the connection it is an alias of has no claim that resolves",
+            fg="yellow",
+        )
     click.echo(f"  server        {', '.join(claim.get('server', [])) or '-'}")
     click.echo(click.style(f"  {claim['urn']}", dim=True))
 
